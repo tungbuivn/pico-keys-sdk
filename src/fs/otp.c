@@ -88,17 +88,16 @@ static void otp_lock_page(uint8_t page) {
 
 #ifdef ESP_PLATFORM
 
+// ESP-IDF v5.5 compatible implementation
+#include "esp_efuse.h"
+#include "esp_efuse_table.h"
+
 uint8_t _otp_key_1[32] = {0};
 uint8_t _otp_key_2[32] = {0};
 
 esp_err_t read_key_from_efuse(esp_efuse_block_t block, uint8_t *key, size_t key_len) {
-    const esp_efuse_desc_t **key_desc = esp_efuse_get_key(block);
-
-    if (!key_desc) {
-        return ESP_FAIL;
-    }
-
-    return esp_efuse_read_field_blob(key_desc, key, key_len * 8);
+    // Read key from efuse block
+    return esp_efuse_read_block(block, key, 0, key_len * 8);
 }
 
 #endif
@@ -344,10 +343,12 @@ void init_otp_files() {
             if (ret != ESP_OK) {
                 printf("Error setting OTP key %d to read only [%d]\n", i, ret);
             }
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32H2)
             ret = esp_efuse_set_keypurpose_dis_write(write_otp[i]);
             if (ret != ESP_OK) {
                 printf("Error setting OTP key %d purpose to read only [%d]\n", i, ret);
             }
+#endif
 #endif
         }
     }

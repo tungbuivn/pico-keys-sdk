@@ -39,8 +39,16 @@ extern int otp_write_data_raw(uint16_t row, const uint8_t *data, uint16_t len);
 
 #include "esp_efuse.h"
 
+// ESP32 has limited efuse key blocks - use KEY2 as fallback
+// ESP32-S3/C3/C6/H2 have KEY3 and KEY4
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32H2)
 #define OTP_KEY_1    EFUSE_BLK_KEY3
 #define OTP_KEY_2    EFUSE_BLK_KEY4
+#else
+// ESP32 - only KEY0-KEY2 available
+#define OTP_KEY_1    EFUSE_BLK_KEY2
+#define OTP_KEY_2    EFUSE_BLK_KEY2
+#endif
 
 #endif
 
