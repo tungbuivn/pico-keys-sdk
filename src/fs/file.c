@@ -260,7 +260,9 @@ void scan_region(bool persistent)
         }
 
         uint16_t fid = flash_read_uint16(base + sizeof(uintptr_t) + sizeof(uintptr_t));
+#if DEBUG_APDU
         printf("[%x] scan fid %x, len %d\n", (unsigned int) base, fid, flash_read_uint16(base + sizeof(uintptr_t) + sizeof(uintptr_t) + sizeof(uint16_t)));
+#endif
         file_t *file = (file_t *) search_by_fid(fid, NULL, SPECIFY_EF);
         if (!file) {
             file = file_new(fid);
@@ -284,7 +286,9 @@ void scan_flash() {
     initialize_flash(false); //soft initialization
     uint32_t r1 = (uint32_t)(*(uintptr_t *) flash_read(end_rom_pool)), r2 = (uint32_t)(*(uintptr_t *) flash_read(end_rom_pool + sizeof(uintptr_t)));
     if ((r1 == 0xffffffff || r1 == 0xefefefef) && (r2 == 0xffffffff || r2 == 0xefefefef)) {
+#if DEBUG_APDU
         printf("First initialization (or corrupted!)\n");
+#endif
         uint8_t empty[sizeof(uintptr_t) * 2 + sizeof(uint32_t)];
         memset(empty, 0, sizeof(empty));
         flash_program_block(end_data_pool, empty, sizeof(empty));
@@ -292,7 +296,9 @@ void scan_flash() {
         //low_flash_available();
         //wait_flash_finish();
     }
+#if DEBUG_APDU
     printf("SCAN\n");
+#endif
     scan_region(true);
     scan_region(false);
 }
@@ -340,6 +346,12 @@ file_t *search_dynamic_file(uint16_t fid) {
 int delete_dynamic_file(file_t *f) {
     if (f == NULL) {
         return PICOKEY_ERR_FILE_NOT_FOUND;
+    }
+    // Static entries (file_entries[]) are not part of the dynamic table:
+    // removing them here would corrupt dynamic_files and the whole
+    // flash file index.
+    if (f < &dynamic_file[0] || f >= &dynamic_file[MAX_DYNAMIC_FILES]) {
+        return PICOKEY_OK;
     }
     for (int i = 0; i < dynamic_files; i++) {
         if (dynamic_file[i].fid == f->fid) {

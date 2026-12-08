@@ -168,18 +168,12 @@ uint32_t hwrng_get() {
 
 void hwrng_wait_full() {
     struct hwrng_buf *rb = &ring_buffer;
-#ifdef ESP_PLATFORM
-    uint8_t core = xTaskGetCurrentTaskHandle() == hcore1 ? 1 : 0;
-#elif defined(PICO_PLATFORM)
-    uint core = get_core_num();
-#endif
     while (!rb->full) {
-#if defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
-        if (core == 1) {
-            sleep_ms(1);
-        }
-        else
-#endif
+        /* Must be callable from the card core too: while a CTAP command runs,
+           core 0 is blocked in usb_send_event() waiting for the card core, so it
+           cannot service hwrng_task(). Sleeping here would deadlock as soon as a
+           command needs entropy (e.g. the ECDSA nonce in makeCredential).
+           get_rand_64()/esp_fill_random() are safe on either core. */
         hwrng_task();
     }
 }

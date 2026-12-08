@@ -126,7 +126,16 @@ int flash_clear_file(file_t *file) {
     uintptr_t base_addr = (uintptr_t)(file->data - sizeof(uintptr_t) - sizeof(uint16_t) - sizeof(uintptr_t));
     uintptr_t prev_addr = flash_read_uintptr(base_addr + sizeof(uintptr_t));
     uintptr_t next_addr = flash_read_uintptr(base_addr);
-    //printf("nc %lx->%lx   %lx->%lx\n",prev_addr,flash_read_uintptr(prev_addr),base_addr,next_addr);
+    // printf("nc %lx->%lx   %lx->%lx\n",prev_addr,flash_read_uintptr(prev_addr),base_addr,next_addr);
+    // prev_addr points to the previous node in the linked list, or to the
+    // pool head (end_data_pool / end_rom_pool) when this is the first block.
+    // Anything outside the file region means the chain is already corrupt;
+    // writing through it would trash an unrelated flash sector (including
+    // the one holding the code), so refuse instead.
+    if (prev_addr != end_data_pool && prev_addr != end_rom_pool &&
+        (prev_addr < start_data_pool || prev_addr > end_data_pool)) {
+        return PICOKEY_EXEC_ERROR;
+    }
     flash_program_uintptr(prev_addr, next_addr);
     flash_program_halfword((uintptr_t) file->data, 0);
     if (next_addr > 0) {
@@ -136,7 +145,7 @@ int flash_clear_file(file_t *file) {
     flash_program_uintptr(base_addr + sizeof(uintptr_t), 0);
     file->data = NULL;
     num_files--;
-    //printf("na %lx->%lx\n",prev_addr,flash_read_uintptr(prev_addr));
+    // printf("na %lx->%lx\n",prev_addr,flash_read_uintptr(prev_addr));
     return PICOKEY_OK;
 }
 

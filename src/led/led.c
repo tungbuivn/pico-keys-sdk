@@ -31,6 +31,13 @@ led_driver_t *led_driver = NULL;
 
 static uint32_t led_mode = MODE_NOT_MOUNTED;
 
+/* True while the LED has already been forced dark for an idle state. */
+static bool led_idle_dark = false;
+
+/* When set, the debug beacon owns the LED and the normal pattern must not
+   touch the pin (it would overwrite the beacon every 2 ms). */
+bool led_debug_override = false;
+
 void led_set_mode(uint32_t mode) {
     led_mode = mode;
 }
@@ -40,7 +47,24 @@ uint32_t led_get_mode() {
 }
 
 void led_blinking_task() {
+    if (led_debug_override) {
+        return;
+    }
 #if defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
+    /* Keep the LED dark while the token is idle: it must only light or blink
+       while an authentication is actually in progress (MODE_PROCESSING) or while
+       user presence is awaited (MODE_BUTTON). Everything else is "idle". */
+    if (led_mode == MODE_NOT_MOUNTED || led_mode == MODE_MOUNTED ||
+        led_mode == MODE_SUSPENDED) {
+        if (!led_idle_dark) {
+            led_idle_dark = true;
+            if (led_driver && led_driver->set_color) {
+                led_driver->set_color(LED_COLOR_OFF, 0, 0);
+            }
+        }
+        return;
+    }
+    led_idle_dark = false;
     static uint32_t start_ms = 0;
     static uint32_t stop_ms = 0;
     static uint32_t last_led_update_ms = 0;

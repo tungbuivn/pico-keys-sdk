@@ -102,7 +102,11 @@ uint8_t const desc_hid_report[] = {
     TUD_HID_REPORT_DESC_FIDO_U2F(CFG_TUD_HID_EP_BUFSIZE)
 };
 uint8_t const desc_hid_report_kb[] = {
-    TUD_HID_REPORT_DESC_KEYBOARD(HID_USAGE_PAGE(HID_USAGE_DESKTOP_KEYBOARD), HID_USAGE_MIN(0), HID_USAGE_MAX_N(255,2), HID_LOGICAL_MIN(0), HID_LOGICAL_MAX_N(255, 2), HID_REPORT_COUNT(8), HID_REPORT_SIZE(8), HID_FEATURE( HID_DATA | HID_VARIABLE | HID_ABSOLUTE),)
+    /* Standard boot-style keyboard collection. The previous descriptor declared
+       HID_USAGE_PAGE(HID_USAGE_DESKTOP_KEYBOARD), i.e. usage page 0x06 instead of
+       the desktop usage page 0x01, so Windows never bound a keyboard driver to
+       this collection and any report sent on it was silently dropped. */
+    TUD_HID_REPORT_DESC_KEYBOARD()
 };
 #endif
 
@@ -149,7 +153,9 @@ uint8_t desc_config[MAX_TUSB_DESC_TOTAL_LEN] = {
 
 #ifdef USB_ITF_HID
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t itf) {
+#if DEBUG_APDU
     printf("report_cb %d\n", itf);
+#endif
     if (itf == ITF_HID_CTAP) {
         return desc_hid_report;
     }

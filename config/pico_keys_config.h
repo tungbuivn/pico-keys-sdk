@@ -27,4 +27,25 @@
 #define AUTO_USER_VERIFIED 0
 #endif
 
+#ifndef NO_RESIDENT_CREDENTIAL
+#define NO_RESIDENT_CREDENTIAL 0
+#endif
+
+/* NO_RESIDENT_CREDENTIAL: the token is used for authentication only and never
+   keeps account information on the device.
+   The FIDO2 private key always stays on the authenticator - that is what makes
+   the signature unforgeable - but the *user handle* (the account identity) and
+   the discoverable-credential record are only stored when the credential is
+   created with rk:true. With this flag the authenticator reports rk:false, so
+   the platform never asks for a discoverable credential and nothing about the
+   account is written to the token's flash.
+
+   Build with:  -DNO_RESIDENT_CREDENTIAL=1 */
+#if NO_RESIDENT_CREDENTIAL
+/* Value reported for the "rk" option of authenticatorGetInfo. */
+#define FIDO2_RESIDENT_KEY_SUPPORTED 0
+#else
+#define FIDO2_RESIDENT_KEY_SUPPORTED 1
+#endif
+
 #endif // PICO_KEYS_CONFIG_H_

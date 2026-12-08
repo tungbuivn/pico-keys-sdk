@@ -49,6 +49,25 @@ extern void do_flash();
 extern void low_flash_init();
 extern void init_otp_files();
 
+#if defined(PICO_PLATFORM) && !defined(ENABLE_EMULATION)
+#include "pico/bootrom.h"
+#include "hardware/watchdog.h"
+
+/* Overrides the weak SDK handler: record the fault registers in the watchdog
+   scratch area and go back to the USB bootloader, so a crash does not leave the
+   board silently frozen and it can be reflashed without unplugging it. */
+void isr_hardfault(void) {
+    uint32_t *scb = (uint32_t *) 0xE000ED28u;   /* CFSR, HFSR, DFSR, MMFAR, BFAR */
+    watchdog_hw->scratch[0] = scb[0];           /* CFSR */
+    watchdog_hw->scratch[1] = scb[1];           /* HFSR */
+    watchdog_hw->scratch[2] = scb[3];           /* MMFAR */
+    watchdog_hw->scratch[3] = scb[4];           /* BFAR */
+    reset_usb_boot(0, 0);
+    while (1) {
+    }
+}
+#endif
+
 app_t apps[16];
 uint8_t num_apps = 0;
 
@@ -295,6 +314,30 @@ void execute_tasks()
 void core0_loop() {
     while (1) {
         execute_tasks();
+#if defined(PICO_PLATFORM) && !defined(ENABLE_EMULATION)
+        /* Hold the BOOTSEL button for 1.5 s to reboot into the USB bootloader.
+           Lets the board be reflashed without unplugging it. */
+        {
+            static uint32_t btn_ms = 0;
+            static uint32_t btn_poll_ms = 0;
+            /* Reading the BOOTSEL line disturbs the QSPI chip select, so poll it
+               at a modest rate instead of on every loop iteration. */
+            if (board_millis() - btn_poll_ms >= 50) {
+                btn_poll_ms = board_millis();
+                if (picok_board_button_read()) {
+                    if (btn_ms == 0) {
+                        btn_ms = board_millis();
+                    }
+                    else if (board_millis() - btn_ms > 1500) {
+                        reset_usb_boot(0, 0);
+                    }
+                }
+                else {
+                    btn_ms = 0;
+                }
+            }
+        }
+#endif
         hwrng_task();
         do_flash();
 #ifndef ENABLE_EMULATION
@@ -362,6 +405,15 @@ int main(void) {
     low_flash_init();
 
     scan_flash();
+
+    /* This board has no user-presence button (RP2040 only exposes the BOOTSEL
+       button, which must stay released or the bootrom would always enter USB
+       boot mode). Upstream already treats an unset "up_btn" as "user presence
+       granted immediately" - see wait_button() below - so clear the provisioned
+       value instead of patching the FIDO layer. User verification (PIN) is
+       untouched: that is handled by authenticatorGetInfo. */
+    phy_data.up_btn_present = false;
+    phy_data.up_btn = 0;
 
     init_rtc();
 

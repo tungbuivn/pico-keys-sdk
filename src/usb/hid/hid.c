@@ -33,6 +33,10 @@ static portMUX_TYPE mutex = portMUX_INITIALIZER_UNLOCKED;
 
 extern void init_fido();
 bool is_nk = false;
+
+/* Non-zero deadline (board_millis) until which the LED keeps blinking after an
+   authentication finished, so short operations stay visible. */
+static uint32_t auth_led_until_ms = 0;
 uint8_t (*get_version_major)() = NULL;
 uint8_t (*get_version_minor)() = NULL;
 
@@ -75,11 +79,16 @@ void hid_init() {
 }
 
 int driver_init_hid() {
+    /* NOTE: the stack must already be up: this function only ever runs from
+       inside the TinyUSB callbacks (tud_hid_set_report_cb -> hidd_xfer_cb).
+       Re-initialising it there tears the endpoints down while the class driver
+       is still unwinding: hidd_xfer_cb then fails to re-arm the OUT endpoint,
+       the CTAPHID interface goes permanently deaf and every host request
+       (CTAPHID_INIT included) times out. Keep the guard so a platform where the
+       stack is installed lazily still gets initialised exactly once. */
 #ifndef ENABLE_EMULATION
-    static bool _init = false;
-    if (_init == false) {
+    if (!tud_inited()) {
         tud_init(BOARD_TUD_RHPORT);
-        _init = true;
     }
 #endif
     ctap_req = (CTAPHID_FRAME *) (hid_rx[ITF_HID_CTAP].buffer + hid_rx[ITF_HID_CTAP].r_ptr);
@@ -118,7 +127,9 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
     (void) report_type;
     (void) buffer;
     (void) reqlen;
+#if DEBUG_APDU
     printf("get_report %d %d %d\n", itf, report_id, report_type);
+#endif
     memset(buffer, 0, reqlen);
     DEBUG_PAYLOAD(buffer, reqlen);
     if (hid_get_report_cb) {
@@ -274,7 +285,9 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
     (void) itf;
     (void) report_id;
     (void) report_type;
+#if DEBUG_APDU
     printf("set_report %d %d %d\n", itf, report_id, report_type);
+#endif
     if (!hid_set_report_cb || hid_set_report_cb(itf, report_id, report_type, buffer, bufsize) == 0) {
         //usb_rx(itf, buffer, bufsize);
         if (itf == ITF_HID_CTAP) {
@@ -353,8 +366,10 @@ int driver_process_usb_packet_hid(uint16_t read) {
                     return ctap_error(CTAP1_ERR_INVALID_SEQ);
                 }
             }
+#if DEBUG_APDU
             printf("command %x\n", FRAME_CMD(ctap_req));
             printf("len %d\n", MSG_LEN(ctap_req));
+#endif
             msg_packet.len = msg_packet.current_len = 0;
             if (MSG_LEN(ctap_req) > 64 - 7) {
                 msg_packet.len = MSG_LEN(ctap_req);
@@ -385,11 +400,12 @@ int driver_process_usb_packet_hid(uint16_t read) {
             }
         }
         if (ctap_req->init.cmd == CTAPHID_INIT) {
-            card_exit();
-            hid_tx[ITF_HID_CTAP].r_ptr = hid_tx[ITF_HID_CTAP].w_ptr = 0;
-            init_fido();
+            extern void dbg_mark(uint8_t);
+            extern void dbg_blink(int);
             CTAPHID_INIT_REQ *req = (CTAPHID_INIT_REQ *) ctap_req->init.data;
             CTAPHID_INIT_RESP *resp = (CTAPHID_INIT_RESP *) ctap_resp->init.data;
+            card_exit();
+            hid_tx[ITF_HID_CTAP].r_ptr = hid_tx[ITF_HID_CTAP].w_ptr = 0;
             memcpy(resp->nonce, req->nonce, sizeof(resp->nonce));
             resp->cid = 0x01000000;
             resp->versionInterface = CTAPHID_IF_VERSION;
@@ -401,9 +417,13 @@ int driver_process_usb_packet_hid(uint16_t read) {
             ctap_resp->init.cmd = CTAPHID_INIT;
             ctap_resp->init.bcntl = 17;
             ctap_resp->init.bcnth = 0;
+            /* Answer the host FIRST. init_fido() may touch flash and run
+               ECDSA/X.509 generation on a blank device, which takes seconds on
+               RP2040 and makes the host time out the CTAPHID_INIT transaction. */
             driver_write_hid(ITF_HID_CTAP, (const uint8_t *)ctap_resp, 64);
             msg_packet.len = msg_packet.current_len = 0;
             last_packet_time = 0;
+            init_fido();
         }
         else if (ctap_req->init.cmd == CTAPHID_WINK) {
             if (MSG_LEN(ctap_req) != 0) {
@@ -543,7 +563,12 @@ int driver_process_usb_packet_hid(uint16_t read) {
             else if (apdu_sent == 2) {
                 card_start(ITF_HID, cbor_thread);
             }
+            /* Light the LED for the duration of the authentication. */
+            led_set_mode(MODE_PROCESSING);
+            auth_led_until_ms = 0;
             usb_send_event(EV_CMD_AVAILABLE);
+            /* Keep it blinking a little longer so a short operation is visible. */
+            auth_led_until_ms = board_millis() + 700;
         }
     }
     return apdu_sent;
@@ -621,9 +646,12 @@ void hid_task() {
         send_keepalive();
     }
     if (hid_tx[ITF_HID_CTAP].w_ptr > hid_tx[ITF_HID_CTAP].r_ptr && last_write_result[ITF_HID_CTAP] != WRITE_PENDING) {
-        if (driver_write_hid(ITF_HID_CTAP, hid_tx[ITF_HID_CTAP].buffer + hid_tx[ITF_HID_CTAP].r_ptr, 64) > 0) {
-
-        }
+        driver_write_hid(ITF_HID_CTAP, hid_tx[ITF_HID_CTAP].buffer + hid_tx[ITF_HID_CTAP].r_ptr, 64);
+    }
+    /* End of the "authentication in progress" LED window. */
+    if (auth_led_until_ms != 0 && board_millis() >= auth_led_until_ms) {
+        auth_led_until_ms = 0;
+        led_set_mode(MODE_MOUNTED);   /* idle -> LED off */
     }
 #ifndef ENABLE_EMULATION
     /* Keyboard ITF */
