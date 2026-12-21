@@ -127,8 +127,9 @@ uint16_t apdu_process(uint8_t itf, const uint8_t *buffer, uint16_t buffer_size) 
             }
 #endif
 #ifdef USB_ITF_CCID
-            if (itf == ITF_SC_CCID || itf == ITF_SC_WCID) {
-                driver_exec_finished_cont_ccid(itf, apdu.rlen + 2, (uint16_t)(rdata_gr - apdu.rdata));
+            if (itf == ITF_CCID || itf == ITF_WCID) {
+                uint8_t sc_itf = (itf == ITF_WCID) ? ITF_SC_WCID : ITF_SC_CCID;
+                driver_exec_finished_cont_ccid(sc_itf, apdu.rlen + 2, (uint16_t)(rdata_gr - apdu.rdata));
             }
 #endif
 #else
@@ -156,8 +157,9 @@ uint16_t apdu_process(uint8_t itf, const uint8_t *buffer, uint16_t buffer_size) 
             }
 #endif
 #ifdef USB_ITF_CCID
-            if (itf == ITF_SC_CCID || itf == ITF_SC_WCID) {
-                driver_exec_finished_cont_ccid(itf, (uint16_t)(apdu.ne + 2), (uint16_t)(rdata_gr - apdu.ne - apdu.rdata));
+            if (itf == ITF_CCID || itf == ITF_WCID) {
+                uint8_t sc_itf = (itf == ITF_WCID) ? ITF_SC_WCID : ITF_SC_CCID;
+                driver_exec_finished_cont_ccid(sc_itf, (uint16_t)(apdu.ne + 2), (uint16_t)(rdata_gr - apdu.ne - apdu.rdata));
             }
 #endif
 #else
