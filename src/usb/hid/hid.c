@@ -34,9 +34,6 @@ static portMUX_TYPE mutex = portMUX_INITIALIZER_UNLOCKED;
 extern void init_fido();
 bool is_nk = false;
 
-/* Non-zero deadline (board_millis) until which the LED keeps blinking after an
-   authentication finished, so short operations stay visible. */
-static uint32_t auth_led_until_ms = 0;
 uint8_t (*get_version_major)() = NULL;
 uint8_t (*get_version_minor)() = NULL;
 
@@ -588,12 +585,9 @@ int driver_process_usb_packet_hid(uint16_t read) {
             else if (apdu_sent == 2) {
                 card_start(ITF_HID, cbor_thread);
             }
-            /* Light the LED for the duration of the authentication. */
+            /* Flash the LED briefly when a command is received. */
             led_set_mode(MODE_PROCESSING);
-            auth_led_until_ms = 0;
             usb_send_event(EV_CMD_AVAILABLE);
-            /* Keep it blinking a little longer so a short operation is visible. */
-            auth_led_until_ms = board_millis() + 700;
         }
     }
     return apdu_sent;
@@ -672,11 +666,6 @@ void hid_task() {
     }
     if (hid_tx[ITF_HID_CTAP].w_ptr > hid_tx[ITF_HID_CTAP].r_ptr && last_write_result[ITF_HID_CTAP] != WRITE_PENDING) {
         driver_write_hid(ITF_HID_CTAP, hid_tx[ITF_HID_CTAP].buffer + hid_tx[ITF_HID_CTAP].r_ptr, 64);
-    }
-    /* End of the "authentication in progress" LED window. */
-    if (auth_led_until_ms != 0 && board_millis() >= auth_led_until_ms) {
-        auth_led_until_ms = 0;
-        led_set_mode(MODE_MOUNTED);   /* idle -> LED off */
     }
 #ifndef ENABLE_EMULATION
     /* Keyboard ITF */

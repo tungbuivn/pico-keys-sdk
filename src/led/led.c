@@ -31,6 +31,13 @@ led_driver_t *led_driver = NULL;
 
 static uint32_t led_mode = MODE_NOT_MOUNTED;
 
+#if defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
+/* Activity flashes are time-limited: every received command starts a short
+   green blink, then the LED returns to the dark idle state. */
+#define LED_ACTIVITY_FLASH_MS 700
+static uint32_t led_activity_until_ms = 0;
+#endif
+
 /* True while the LED has already been forced dark for an idle state. */
 static bool led_idle_dark = false;
 
@@ -40,6 +47,14 @@ bool led_debug_override = false;
 
 void led_set_mode(uint32_t mode) {
     led_mode = mode;
+#if defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
+    if (mode == MODE_PROCESSING) {
+        led_activity_until_ms = board_millis() + LED_ACTIVITY_FLASH_MS;
+    }
+    else {
+        led_activity_until_ms = 0;
+    }
+#endif
 }
 
 uint32_t led_get_mode() {
@@ -51,9 +66,16 @@ void led_blinking_task() {
         return;
     }
 #if defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
-    /* Keep the LED dark while the token is idle: it must only light or blink
-       while an authentication is actually in progress (MODE_PROCESSING) or while
-       user presence is awaited (MODE_BUTTON). Everything else is "idle". */
+    /* End the activity flash after the timeout, then fall through to the
+       idle-dark handling below. */
+    if (led_mode == MODE_PROCESSING && led_activity_until_ms != 0 &&
+        board_millis() >= led_activity_until_ms) {
+        led_mode = MODE_MOUNTED;
+        led_activity_until_ms = 0;
+    }
+    /* Keep the LED dark while the token is idle: it only flashes briefly after
+       a received command (MODE_PROCESSING, time-limited above) or while user
+       presence is awaited (MODE_BUTTON). Everything else is "idle". */
     if (led_mode == MODE_NOT_MOUNTED || led_mode == MODE_MOUNTED ||
         led_mode == MODE_SUSPENDED) {
         if (!led_idle_dark) {
